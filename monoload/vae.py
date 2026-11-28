@@ -1225,7 +1225,10 @@ def _decode(self, samples_in, vae_options={}):
             raise
         finally:
             _LAST["settings"], _LAST["settings_source"] = dict(eff), dict(src)
+            _LAST["wait_before"] = _WAIT_BEFORE[0]
             _record(self, probe.result)
+            if _WAIT_BEFORE[0] >= WAIT_LOG_MIN:
+                logging.info(msg("vae.wait_before", secs=_WAIT_BEFORE[0]))
 
 
 def _error_record(e):
@@ -1242,15 +1245,23 @@ def _error_record(e):
 
 
 _SELFTEST_IN_DECODE = [0]   # selftest_memory() of a first-use self-test run inside the decode in progress (0: none)
+_WAIT_BEFORE = [0.0]        # seconds the decode in progress waited in _sync() for GPU work queued before it
+WAIT_LOG_MIN = 1.0          # a wait at least this long gets its own log line
 
 
 def _managed_decode(self, samples_in, vae_options):
     _SELFTEST_IN_DECODE[0] = 0
+    _WAIT_BEFORE[0] = 0.0
     self.throw_exception_if_invalid()
     if self.latent_dim == 2 and samples_in.ndim == 5:
         samples_in = samples_in[:, :, 0]
-    _sync()  # do not count work queued before this decode
+    # do not count work queued before this decode. That wait can be long: a sampler whose latent stays on the GPU
+    # returns while its last steps are still queued (Kandinsky 5 Pro 768x512x121: ~2 steps, ~510 s, all inside the
+    # VAEDecode node, DESIGN §9.49), so it is recorded and logged apart from the decode time
+    w0 = time.perf_counter()
+    _sync()
     t0 = time.perf_counter()
+    _WAIT_BEFORE[0] = t0 - w0
     try:
         with mm.cuda_device_context(self.device), vae_ops.unfused_norms(self.first_stage_model):
             bud = budget()
