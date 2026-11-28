@@ -324,6 +324,11 @@ M = {
     "vae.env_fit_cap": (
         "[Monoload] MONOLOAD_VAE_FIT_CAP={raw!r} is not a size (e.g. 55G); ignored",
         "[Monoload] MONOLOAD_VAE_FIT_CAP={raw!r} 不是大小（例如 55G），忽略"),
+    "vae.wait_before": (
+        "[Monoload] the VAE decode first waited {secs:.1f}s for GPU work queued before it (earlier nodes, e.g. a sampler's last "
+        "steps still running); that wait is in the VAE node's time but not in the decode time above",
+        "[Monoload] VAE 解码开始前先等了 {secs:.1f}s，等的是之前排进 GPU 队列的活（前面的节点，比如采样器还没算完的最后几步）；"
+        "这段算在 VAE 节点的耗时里，不算在上面的解码时间里"),
     "vae.mf_probe_failed": (
         "[Monoload] multi-frame memory probe failed ({err}); without it the memory has no upper bound, this decode is native",
         "[Monoload] 多帧内存探测失败（{err}）；没有它内存就没有上界，这次解码走原生"),

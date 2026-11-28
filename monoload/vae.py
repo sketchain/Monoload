@@ -1212,6 +1212,12 @@ def _decode(self, samples_in, vae_options={}):
         _LAST["seconds"] = time.perf_counter() - t0
         _record(self)
         return out
+    # wait for GPU work queued before this decode first, and time it: the wait can be long (a sampler whose latent
+    # stays on the GPU returns while its last steps are still queued; Kandinsky 5 Pro 768x512x121: ~2 steps, ~510 s
+    # inside the VAEDecode node, DESIGN §9.49). _MemProbe's soft_empty_cache would otherwise do this wait unseen
+    w0 = time.perf_counter()
+    _sync()
+    _WAIT_BEFORE[0] = time.perf_counter() - w0
     probe = _MemProbe(getattr(self, "device", None))
     # this call's record starts empty: a decode that fails before writing its own fields must not leave the fields of
     # the previous decode (of any VAE) in its record
@@ -1225,7 +1231,10 @@ def _decode(self, samples_in, vae_options={}):
             raise
         finally:
             _LAST["settings"], _LAST["settings_source"] = dict(eff), dict(src)
+            _LAST["wait_before"] = _WAIT_BEFORE[0]
             _record(self, probe.result)
+            if _WAIT_BEFORE[0] >= WAIT_LOG_MIN:
+                logging.info(msg("vae.wait_before", secs=_WAIT_BEFORE[0]))
 
 
 def _error_record(e):
@@ -1242,6 +1251,8 @@ def _error_record(e):
 
 
 _SELFTEST_IN_DECODE = [0]   # selftest_memory() of a first-use self-test run inside the decode in progress (0: none)
+_WAIT_BEFORE = [0.0]        # seconds the decode in progress waited in _sync() for GPU work queued before it
+WAIT_LOG_MIN = 1.0          # a wait at least this long gets its own log line
 
 
 def _managed_decode(self, samples_in, vae_options):
@@ -1249,7 +1260,7 @@ def _managed_decode(self, samples_in, vae_options):
     self.throw_exception_if_invalid()
     if self.latent_dim == 2 and samples_in.ndim == 5:
         samples_in = samples_in[:, :, 0]
-    _sync()  # do not count work queued before this decode
+    _sync()  # do not count work queued before this decode (_decode already waited for it and timed the wait)
     t0 = time.perf_counter()
     try:
         with mm.cuda_device_context(self.device), vae_ops.unfused_norms(self.first_stage_model):
