@@ -2230,7 +2230,7 @@ native2 和 native 全部逐位一致。原生 4K 都会打出 HIP allocator 的
 
 **起因：** 寿司视频那轮（/mnt/project-files/sushi-20261128）Kandinsky 5 Pro 768×512×121 的 VAEDecode 节点 650 s，Monoload 日志里的解码只有 137.0 s。多出的约 513 s 不是 VAE：采样器的 latent 留在 GPU 上、中间没有同步点，最后约 2 步（每步约 240 s）还在 GPU 队列里时 KSampler 节点就返回了。日志里的进度条也能看出来：前 2 步各 0.5 s（只是排进队列），第 3 步起每步约 240 s。Monoload 在计时开始前先等 GPU 做完（`_MemProbe` 的 `soft_empty_cache` 和 `_managed_decode` 的 `_sync()`），所以这段时间算进了 VAE 节点，却不在 Monoload 的解码时间里。原生解码一样要等，Monoload 修不了。
 
-**改动：** `_decode` 走 Monoload 时先 `_sync()` 一次并计时（在 `_MemProbe` 之前；第一版放在 `_managed_decode` 里，真机量到 0 s，因为 `_MemProbe` 已经等过了），写进记录（`_LAST["wait_before"]`，秒）；等了 1 s 以上（`WAIT_LOG_MIN`）在解码那行之后另打一行（`vae.wait_before`），说明这段在 VAE 节点耗时里、不在解码时间里。解码本身、路由、估算都不变。
+**改动：** `_decode` 走 Monoload 时先 `_sync()` 一次并计时（在 `_MemProbe` 之前；第一版放在 `_managed_decode` 里，真机量到 0 s，因为 `_MemProbe` 已经等过了），写进记录（`_LAST["wait_before"]`，秒）；等了 1 s 以上（`WAIT_LOG_MIN`）在解码那行之后另打一行（`vae.wait_before`），说明这段在 VAE 节点耗时里、不在解码时间里。解码本身、路由、估算都不变。真机（ae.safetensors 64×64 latent，先排约 8 s 的 fp16 矩阵乘再解码）：`wait_before` 3.35 s、打出一行；不排队时 0.00 s、不打。
 
 **同一轮里「Hunyuan 系第二层估算比原生还高」不改路由：** 日志里的「native」是 ComfyUI 的 `memory_used_decode` 估算，在 Hunyuan 系上低好几倍（HV1.5 832×480×81 估 10.71、实测 reserved 50.09；HV1.0 同尺寸估 16.66、实测 OOM，§9.41）。寿司那几个尺寸更大（HV1.5 848×480×121 估 10.92；Kandinsky 5 / HV1.0 估 16.41、21.79），按估算走原生会 OOM，就是 §9.44 否决过的规则。
 
